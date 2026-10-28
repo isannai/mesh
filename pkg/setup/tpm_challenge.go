@@ -51,7 +51,6 @@ import (
 	"crypto/x509"
 	"fmt"
 
-	"github.com/google/go-tpm-tools/client"
 	"github.com/google/go-tpm/legacy/tpm2"
 )
 
@@ -85,23 +84,7 @@ func tpmChallengeTemplate() tpm2.Public {
 // Fails when there is no TPM. Callers must treat that as "does not take part",
 // never as fatal — a node without a TPM has to keep working in every other way.
 func TPMChallengePublicKey() ([]byte, error) {
-	rwc, err := openTPM()
-	if err != nil {
-		return nil, fmt.Errorf("tpm: open: %w", err)
-	}
-	defer rwc.Close()
-
-	key, err := client.NewKey(rwc, tpm2.HandleOwner, tpmChallengeTemplate())
-	if err != nil {
-		return nil, fmt.Errorf("tpm: challenge key: %w", err)
-	}
-	defer key.Close()
-
-	der, err := x509.MarshalPKIXPublicKey(key.PublicKey())
-	if err != nil {
-		return nil, fmt.Errorf("tpm: marshal public key: %w", err)
-	}
-	return der, nil
+	return currentTPMSigner().PublicKey()
 }
 
 // SignWithTPMKey signs a message inside the TPM.
@@ -115,33 +98,14 @@ func TPMChallengePublicKey() ([]byte, error) {
 // The message is hashed HERE rather than by the caller so both ends agree
 // without a second convention to keep in step: the wire carries the message,
 // the signature covers SHA-256 of it.
+//
+// Whether the chip is opened for every call or kept open is SetTPMSignerMode's
+// choice (tpm_signer.go); the default opens it every time.
 func SignWithTPMKey(msg []byte) ([]byte, error) {
 	if len(msg) == 0 {
 		return nil, fmt.Errorf("tpm: nothing to sign")
 	}
-
-	rwc, err := openTPM()
-	if err != nil {
-		return nil, fmt.Errorf("tpm: open: %w", err)
-	}
-	defer rwc.Close()
-
-	key, err := client.NewKey(rwc, tpm2.HandleOwner, tpmChallengeTemplate())
-	if err != nil {
-		return nil, fmt.Errorf("tpm: challenge key: %w", err)
-	}
-	defer key.Close()
-
-	digest := sha256.Sum256(msg)
-	sig, err := tpm2.Sign(rwc, key.Handle(), "", digest[:], nil,
-		&tpm2.SigScheme{Alg: tpm2.AlgRSASSA, Hash: tpm2.AlgSHA256})
-	if err != nil {
-		return nil, fmt.Errorf("tpm: sign: %w", err)
-	}
-	if sig.RSA == nil {
-		return nil, fmt.Errorf("tpm: signature carries no RSA part")
-	}
-	return sig.RSA.Signature, nil
+	return currentTPMSigner().Sign(msg)
 }
 
 // VerifyTPMChallenge checks an answer against the public key the verifier holds.

@@ -156,6 +156,9 @@ func main() {
 		return
 	}
 
+	// How the TPM key signs tickets. Before the first ticket can be written.
+	probe.ApplyTPMSigner(cfg.TPMSigner)
+
 	p, err := probe.New(cfg)
 	if err != nil {
 		log.Fatalf("[probe] %v", err)

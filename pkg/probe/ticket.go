@@ -158,6 +158,19 @@ func (p *Prober) issueTicket(t Target, at time.Time, kind string) {
 	}
 }
 
+// ApplyTPMSigner picks how the TPM key signs tickets, from conf tpm_signer. Called
+// once at start, before the first ticket.
+//
+// 🔴 A TYPO MUST NOT STOP THE PROBER. An unknown value is logged and the default
+// (per-call, the way it always worked) stays.
+func ApplyTPMSigner(mode string) {
+	if err := setup.SetTPMSignerMode(mode); err != nil {
+		log.Printf("[probe] tpm_signer: %v (using %s)", err, setup.TPMSignerMode())
+		return
+	}
+	log.Printf("[probe] tpm signer: %s", setup.TPMSignerMode())
+}
+
 // ticketDeployment is the chain id and faucet contract a ticket is signed for.
 //
 // The RV's own pair, from the assignment, whenever it sends one: the RV checks

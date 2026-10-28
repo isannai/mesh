@@ -198,6 +198,11 @@ type Config struct {
 	// that field and sends none.
 	ChainID    uint64 `json:"chain_id,omitempty"`
 	FaucetAddr string `json:"faucet_addr,omitempty"`
+	// TPMSigner is how the TPM key signs tickets: "per-call" (open the chip for
+	// every signature, the way it always worked, about 3.3 s each) or "kept" (open
+	// it once and keep it, about 0.3 s each after the first). Empty means per-call.
+	// An unknown value is logged and per-call is used (ApplyTPMSigner).
+	TPMSigner string `json:"tpm_signer,omitempty"`
 	// QueueLowWater is the refill threshold: when a category has fewer than
 	// this many unused questions left, another batch is generated. Questions
 	// are consumed once and discarded (that is what makes a cache attack
