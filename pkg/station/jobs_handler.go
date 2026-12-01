@@ -152,8 +152,12 @@ func (h *JobsHandler) handleSubmitForService(w http.ResponseWriter, r *http.Requ
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 		return
 	}
-	body, err := io.ReadAll(r.Body)
+	body, err := readRequestBody(w, r)
 	if err != nil {
+		if isBodyTooLarge(err) {
+			writeJSON(w, http.StatusRequestEntityTooLarge, errorResponse{Error: bodyTooLargeMessage, Reason: "body_too_large"})
+			return
+		}
 		writeJSON(w, http.StatusBadRequest, errorResponse{Error: "read body: " + err.Error()})
 		return
 	}
@@ -183,8 +187,12 @@ func (h *JobsHandler) handleSubmit(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 		return
 	}
-	body, err := io.ReadAll(r.Body)
+	body, err := readRequestBody(w, r)
 	if err != nil {
+		if isBodyTooLarge(err) {
+			writeJSON(w, http.StatusRequestEntityTooLarge, errorResponse{Error: bodyTooLargeMessage, Reason: "body_too_large"})
+			return
+		}
 		writeJSON(w, http.StatusBadRequest, errorResponse{Error: "read body: " + err.Error()})
 		return
 	}

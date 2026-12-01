@@ -551,8 +551,12 @@ func (p *Provider) HandleServiceProxy(w http.ResponseWriter, r *http.Request) {
 	// engine (image_size.go): a free node's direct call has no gate in front.
 	if r.Method == http.MethodPost {
 		if arch, picture := p.pictureRule(svcName); picture {
-			body, err := io.ReadAll(r.Body)
+			body, err := readRequestBody(w, r)
 			if err != nil {
+				if isBodyTooLarge(err) {
+					http.Error(w, bodyTooLargeMessage, http.StatusRequestEntityTooLarge)
+					return
+				}
 				http.Error(w, "read body: "+err.Error(), http.StatusBadRequest)
 				return
 			}
