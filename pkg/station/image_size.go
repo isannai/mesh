@@ -15,9 +15,12 @@ package station
 // The rules are the gate's, kept in step by hand (GLink pkg/paygate/image.go
 // imageTenths · archSizes · maxImagesPerJob):
 //
-//	sizes      512x512 · 512x768 (= 768x512) · 768x768 · 1024x1024 · 1536x1536 · 2048x2048
+//	sizes      512x512 · 512x768 (= 768x512) · 768x768 · 768x1024 (= 1024x768) · 1024x1024 ·
+//	           1024x1536 (= 1536x1024) · 1536x1536 · 2048x2048
 //	by ARCH    sd15 512x512 · 512x768 · 768x768   sd21 512x768 · 768x768
-//	           sdxl · pony · sd3 · flux 1024x1024   (unknown or none: the sizes above)
+//	           sdxl · pony · sd3 1024x1024
+//	           flux 768x1024 · 1024x1024 · 1024x1536 · 1536x1536
+//	           (unknown or none: the sizes above)
 //	n          1 to 16
 //
 // A body that leaves the size out passes: a run gets the manifest's 512x512,
@@ -29,7 +32,9 @@ package station
 // the same price. sd.cpp reads steps from the prompt, wrapped as
 // <sd_cpp_extra_args>{"steps":20}</sd_cpp_extra_args> (the manifest's
 // extra_args), and a prompt that arrives already wrapped goes to the engine
-// as it is, so both the body field and the wrapped JSON are checked.
+// as it is, so both the body field and the wrapped JSON are checked. Inside
+// the wrapped JSON sd.cpp reads steps only as sample_params.sample_steps (a
+// top-level "steps" there is ignored), so that place is checked too.
 
 import (
 	"bytes"
@@ -50,7 +55,7 @@ import (
 
 // pictureSizes are the sizes any picture engine is asked for, "short x long",
 // smallest first.
-var pictureSizes = []string{"512x512", "512x768", "768x768", "1024x1024", "1536x1536", "2048x2048"}
+var pictureSizes = []string{"512x512", "512x768", "768x768", "768x1024", "1024x1024", "1024x1536", "1536x1536", "2048x2048"}
 
 // pictureArchSizes narrows pictureSizes to what a model architecture draws.
 var pictureArchSizes = map[string][]string{
@@ -59,7 +64,7 @@ var pictureArchSizes = map[string][]string{
 	"sdxl": {"1024x1024"},
 	"pony": {"1024x1024"}, // SDXL-based
 	"sd3":  {"1024x1024"},
-	"flux": {"1024x1024"},
+	"flux": {"768x1024", "1024x1024", "1024x1536", "1536x1536"}, // FLUX.2 draws portrait and landscape too
 }
 
 // maxPictures bounds n per request.
@@ -186,6 +191,12 @@ func checkSteps(fields map[string]any) error {
 			}
 			sets = append(sets, extra)
 			rest = rest[j:]
+		}
+	}
+	// sd.cpp's own place for it: sample_params.sample_steps.
+	for _, set := range sets {
+		if sp, ok := set["sample_params"].(map[string]any); ok {
+			sets = append(sets, sp)
 		}
 	}
 	for _, set := range sets {

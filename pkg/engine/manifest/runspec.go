@@ -44,12 +44,26 @@ type RunSpec struct {
 //	→ moves those keys out of the body and appends
 //	  <sd_cpp_extra_args>{...}</sd_cpp_extra_args> to the prompt.
 //
+// Paths (optional) puts a field somewhere other than the tag's top level. sd.cpp
+// reads seed / negative_prompt / strength at the top of the tag but steps,
+// sample_method and cfg only under sample_params, so
+//
+//	"paths": { "steps": "sample_params.sample_steps",
+//	           "sample_method": "sample_params.sample_method",
+//	           "cfg_scale": "sample_params.guidance.txt_cfg" }
+//
+//	→ <sd_cpp_extra_args>{"sample_params":{"guidance":{"txt_cfg":7},"sample_steps":30},"seed":-1}</sd_cpp_extra_args>
+//
+// A field with no entry in Paths keeps its own name at the top of the tag, so
+// a manifest without paths behaves as before.
+//
 // Mirrors the control console's sdcpp.js wrapSdCppExtraArgs (mesh repo),
 // generalized server-side.
 type ExtraArgSpec struct {
-	Inject string   `json:"inject"`        // where to inject: "prompt" (only mode today)
-	Tag    string   `json:"tag,omitempty"` // wrapper element name (required for inject=prompt)
-	Fields []string `json:"fields"`        // body keys to relocate (also the names used in the tag)
+	Inject string            `json:"inject"`          // where to inject: "prompt" (only mode today)
+	Tag    string            `json:"tag,omitempty"`   // wrapper element name (required for inject=prompt)
+	Fields []string          `json:"fields"`          // body keys to relocate
+	Paths  map[string]string `json:"paths,omitempty"` // field → dotted place in the tag JSON (default: the field name)
 }
 
 // RunParam is one inference parameter, surfaced to the CLI as --<name>.
@@ -138,7 +152,54 @@ func (e *ExtraArgSpec) Validate() error {
 	if len(e.Fields) == 0 {
 		return fmt.Errorf("fields must be non-empty")
 	}
+	listed := make(map[string]bool, len(e.Fields))
+	for _, f := range e.Fields {
+		listed[f] = true
+	}
+	for f, path := range e.Paths {
+		if !listed[f] {
+			return fmt.Errorf("paths[%q]: not one of fields", f)
+		}
+		for _, seg := range strings.Split(path, ".") {
+			if seg == "" {
+				return fmt.Errorf("paths[%q]: %q is not a dotted path", f, path)
+			}
+		}
+	}
+	// Two fields at one place, or one inside the other's value, would
+	// overwrite each other in the tag JSON.
+	for i, f := range e.Fields {
+		pf := strings.Join(e.pathOf(f), ".")
+		for _, g := range e.Fields[i+1:] {
+			pg := strings.Join(e.pathOf(g), ".")
+			if pf == pg || strings.HasPrefix(pf, pg+".") || strings.HasPrefix(pg, pf+".") {
+				return fmt.Errorf("fields %q and %q overlap in the tag (%s, %s)", f, g, pf, pg)
+			}
+		}
+	}
 	return nil
+}
+
+// pathOf is where a field goes inside the tag JSON, split on dots.
+func (e *ExtraArgSpec) pathOf(field string) []string {
+	if p, ok := e.Paths[field]; ok && p != "" {
+		return strings.Split(p, ".")
+	}
+	return []string{field}
+}
+
+// setPath puts v at path inside m, making the objects on the way. A value
+// already sitting where an object is needed is replaced by the object.
+func setPath(m map[string]any, path []string, v any) {
+	for _, seg := range path[:len(path)-1] {
+		next, ok := m[seg].(map[string]any)
+		if !ok {
+			next = map[string]any{}
+			m[seg] = next
+		}
+		m = next
+	}
+	m[path[len(path)-1]] = v
 }
 
 // Apply relocates the declared fields out of the top-level body and into the
@@ -168,7 +229,7 @@ func (e *ExtraArgSpec) Apply(body map[string]any) {
 		if s, isStr := v.(string); isStr && s == "" {
 			continue // empty string → let the engine use its default
 		}
-		extra[f] = v
+		setPath(extra, e.pathOf(f), v)
 		delete(body, f)
 	}
 	if len(extra) == 0 {

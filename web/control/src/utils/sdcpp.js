@@ -14,16 +14,31 @@
 // 이미 wrap 된 prompt 가 도착하므로 engine-runner 의 injectExtraArgs 는
 // top-level 에서 옮길 게 없어 no-op 으로 통과한다.
 
-// engineField → request field 매핑.
-// pkg/engine/manifest/sd.cpp.json 의 api.extra_args.fields 와 일치.
+// request field → 태그 JSON 안의 자리 (점으로 단계를 나눈다).
+// sd-server 는 seed · negative_prompt · strength 를 태그 맨 위에서 읽지만,
+// steps · sample_method · cfg 는 sample_params 아래에서만 읽는다 (맨 위에
+// 두면 무시하고 자체 default 로 그린다). station 의 extra_args.paths
+// (pkg/engine/manifest/runspec.go ExtraArgSpec) 와 같은 자리.
 const EXTRA_ARG_FIELDS = {
-  steps: "steps",
-  cfg_scale: "cfg_scale",
-  sampling_method: "sample_method", // request 의 `sampling_method` → sd-server 의 `sample_method`
+  steps: "sample_params.sample_steps",
+  cfg_scale: "sample_params.guidance.txt_cfg",
+  sampling_method: "sample_params.sample_method", // request 의 `sampling_method`
+  sample_method: "sample_params.sample_method",
   seed: "seed",
   negative_prompt: "negative_prompt",
   strength: "strength",
 };
+
+// 점으로 나눈 자리에 값을 넣는다. 가는 길의 객체는 만든다.
+function setPath(obj, path, value) {
+  const keys = path.split(".");
+  let cur = obj;
+  for (const k of keys.slice(0, -1)) {
+    if (cur[k] == null || typeof cur[k] !== "object") cur[k] = {};
+    cur = cur[k];
+  }
+  cur[keys[keys.length - 1]] = value;
+}
 
 const TAG = "sd_cpp_extra_args";
 
@@ -36,7 +51,7 @@ const ALREADY_WRAPPED_RE = new RegExp(`<\\s*${TAG}\\s*>`, "i");
  * sd.cpp HTTP 서버용 wrap. body 를 mutate 하지 않고 새 객체 반환.
  *
  *   wrapSdCppExtraArgs({ prompt: "X", steps: 5, cfg_scale: 8, seed: 21, size: "512x512" })
- *   → { prompt: "X<sd_cpp_extra_args>{\"steps\":5,\"cfg_scale\":8,\"seed\":21}</sd_cpp_extra_args>",
+ *   → { prompt: "X<sd_cpp_extra_args>{\"sample_params\":{\"sample_steps\":5,\"guidance\":{\"txt_cfg\":8}},\"seed\":21}</sd_cpp_extra_args>",
  *       size: "512x512" }
  *
  * - extra-args 필드 (steps/cfg_scale/seed/sample_method/negative_prompt/strength)
@@ -62,13 +77,13 @@ export function wrapSdCppExtraArgs(body) {
   }
 
   const extra = {};
-  for (const [reqField, engineField] of Object.entries(EXTRA_ARG_FIELDS)) {
+  for (const [reqField, enginePath] of Object.entries(EXTRA_ARG_FIELDS)) {
     const v = out[reqField];
     // false 와 0 도 의도된 값일 수 있어 == null 만 거름. 단 빈 문자열은
     // sd.cpp 에 보내봐야 의미 없으니 제외.
     if (v == null) continue;
     if (typeof v === "string" && v === "") continue;
-    extra[engineField] = v;
+    setPath(extra, enginePath, v);
     delete out[reqField];
   }
 
