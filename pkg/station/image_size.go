@@ -22,6 +22,7 @@ package station
 //	           flux 768x1024 · 1024x1024 · 1024x1536 · 1536x1536
 //	           (unknown or none: the sizes above)
 //	n          1 to 16
+//	image      1 to maxInputPictures pictures to edit from (a string or an array)
 //
 // A body that leaves the size out passes: a run gets the manifest's 512x512,
 // a raw engine body gets the engine's own default.
@@ -70,6 +71,12 @@ var pictureArchSizes = map[string][]string{
 // maxPictures bounds n per request.
 const maxPictures = 16
 
+// maxInputPictures bounds the pictures one edit request draws from (a
+// background, a person, props ...). Each one is turned into tokens the model
+// attends over, so time and VRAM grow with the count; 8 was set on 2026-12-16
+// (workspace docs/tasks/sd-그림-고치기.md SD-05). The mask is not counted.
+const maxInputPictures = 8
+
 // maxSteps bounds sampling steps per picture (default 20; SD1.5 · SDXL · SD3 ·
 // flux-dev all look done by 40).
 const maxSteps = 40
@@ -87,9 +94,13 @@ const reasonImageSize = "image_size_unsupported"
 // reasonImageSteps is the reason code for a step count out of bounds.
 const reasonImageSteps = "image_steps_unsupported"
 
+// reasonImageInputs is the reason code for too many pictures to edit from.
+const reasonImageInputs = "image_inputs_unsupported"
+
 var (
-	errPictureSize  = errors.New("image size not accepted")
-	errPictureSteps = errors.New("image steps not accepted")
+	errPictureSize   = errors.New("image size not accepted")
+	errPictureSteps  = errors.New("image steps not accepted")
+	errPictureInputs = errors.New("image inputs not accepted")
 )
 
 // isPictureService reports whether a service's default run makes pictures.
@@ -122,6 +133,12 @@ func checkPictureRequest(contentType string, body []byte, arch string) error {
 				break
 			}
 			switch name := part.FormName(); name {
+			case "image", "image[]", "images", "images[]":
+				if part.FileName() != "" {
+					// only the count is checked: a placeholder per picture
+					imgs, _ := fields["image"].([]any)
+					fields["image"] = append(imgs, true)
+				}
 			case "size", "width", "height", "n", "steps", "sample_steps":
 				if part.FileName() == "" {
 					v, _ := io.ReadAll(io.LimitReader(part, 64))
@@ -145,7 +162,8 @@ func checkPictureRequest(contentType string, body []byte, arch string) error {
 }
 
 // checkPicture refuses a size off the table, a size the architecture does not
-// draw, a count outside 1..maxPictures and steps outside 1..maxSteps.
+// draw, a count outside 1..maxPictures, more than maxInputPictures pictures to
+// edit from and steps outside 1..maxSteps.
 func checkPicture(fields map[string]any, arch string) error {
 	size, err := pictureSize(fields)
 	if err != nil {
@@ -164,6 +182,9 @@ func checkPicture(fields map[string]any, arch string) error {
 		if k, ok := wholeNumber(v); !ok || k < 1 || k > maxPictures {
 			return fmt.Errorf("%w: n must be 1 to %d", errPictureSize, maxPictures)
 		}
+	}
+	if imgs, ok := fields["image"].([]any); ok && len(imgs) > maxInputPictures {
+		return fmt.Errorf("%w: %d pictures to edit from - at most %d", errPictureInputs, len(imgs), maxInputPictures)
 	}
 	return checkSteps(fields)
 }
@@ -278,8 +299,11 @@ func contains(list []string, s string) bool {
 // refusePicture answers a refused picture request the way the gate does.
 func refusePicture(w http.ResponseWriter, err error) {
 	reason := reasonImageSize
-	if errors.Is(err, errPictureSteps) {
+	switch {
+	case errors.Is(err, errPictureSteps):
 		reason = reasonImageSteps
+	case errors.Is(err, errPictureInputs):
+		reason = reasonImageInputs
 	}
 	writeJSON(w, http.StatusBadRequest, errorResponse{Error: err.Error(), Reason: reason})
 }

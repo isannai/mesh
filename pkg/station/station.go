@@ -560,6 +560,13 @@ func (p *Provider) HandleServiceProxy(w http.ResponseWriter, r *http.Request) {
 				refusePicture(w, err)
 				return
 			}
+			// images / images[] (or image mixed with image[]) → image[], the
+			// one name sd.cpp reads several pictures under (picture_parts.go).
+			if fixed, changed := normalizePictureParts(r.Header.Get("Content-Type"), body); changed {
+				body = fixed
+				r.ContentLength = int64(len(body))
+				r.Header.Del("Content-Length")
+			}
 			r.Body = io.NopCloser(bytes.NewReader(body))
 		}
 	}

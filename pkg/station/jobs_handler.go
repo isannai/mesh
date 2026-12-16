@@ -266,6 +266,10 @@ func (h *JobsHandler) handleSubmit(w http.ResponseWriter, r *http.Request) {
 			writeJSON(w, http.StatusBadRequest, errorResponse{Error: "invalid run params: " + err.Error()})
 			return
 		}
+		if err := mergeImagesAlias(runParams, rs); err != nil {
+			writeJSON(w, http.StatusBadRequest, errorResponse{Error: err.Error()})
+			return
+		}
 		mapped, err := rs.BuildBody(runParams)
 		if err != nil {
 			writeJSON(w, http.StatusBadRequest, errorResponse{Error: err.Error()})

@@ -145,6 +145,56 @@ func TestCheckPictureMultipart(t *testing.T) {
 	}
 }
 
+// TestCheckPictureInputs: at most maxInputPictures pictures to edit from, as a
+// JSON array or as repeated multipart image[] parts. The mask is not counted.
+func TestCheckPictureInputs(t *testing.T) {
+	arr := func(k int) string {
+		items := make([]string, k)
+		for i := range items {
+			items[i] = `"iVBORw0KGgo="`
+		}
+		return "[" + strings.Join(items, ",") + "]"
+	}
+	cases := []struct {
+		body string
+		ok   bool
+	}{
+		{`{"image":"iVBORw0KGgo="}`, true},
+		{`{"image":` + arr(2) + `,"mask":"iVBORw0KGgo="}`, true},
+		{`{"image":` + arr(maxInputPictures) + `,"mask":"iVBORw0KGgo="}`, true},
+		{`{"image":` + arr(maxInputPictures+1) + `}`, false},
+	}
+	for _, c := range cases {
+		err := checkPictureRequest("application/json", []byte(c.body), "flux")
+		if (err == nil) != c.ok {
+			t.Errorf("%.60s: err=%v, want ok=%v", c.body, err, c.ok)
+		}
+		if err != nil && !errors.Is(err, errPictureInputs) {
+			t.Errorf("%.60s: %v is not errPictureInputs", c.body, err)
+		}
+	}
+
+	form := func(k int) (string, []byte) {
+		var buf bytes.Buffer
+		mw := multipart.NewWriter(&buf)
+		mw.WriteField("prompt", "a cat")
+		for i := 0; i < k; i++ {
+			fw, _ := mw.CreateFormFile("image[]", "in.png")
+			fw.Write([]byte("PNG not really"))
+		}
+		fw, _ := mw.CreateFormFile("mask", "mask.png")
+		fw.Write([]byte("PNG not really"))
+		mw.Close()
+		return mw.FormDataContentType(), buf.Bytes()
+	}
+	if ct, body := form(maxInputPictures); checkPictureRequest(ct, body, "flux") != nil {
+		t.Errorf("multipart %d image[] + mask refused", maxInputPictures)
+	}
+	if ct, body := form(maxInputPictures + 1); !errors.Is(checkPictureRequest(ct, body, "flux"), errPictureInputs) {
+		t.Errorf("multipart %d image[] passed", maxInputPictures+1)
+	}
+}
+
 // countingEngine answers every request 200 and counts them.
 func countingEngine(t *testing.T) (*httptest.Server, *atomic.Int32) {
 	var hits atomic.Int32

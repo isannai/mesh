@@ -181,3 +181,57 @@ func TestImg2ImgMultipart_BadImageRefused(t *testing.T) {
 		t.Error("the engine must not be called")
 	}
 }
+
+// TestImg2ImgMultipart_ImagesAlias: the job API also takes the pictures as
+// "images" - alone, or after "image" - and they reach the engine in order.
+func TestImg2ImgMultipart_ImagesAlias(t *testing.T) {
+	cases := []struct{ run, want string }{
+		{`"images":["` + b64("BG") + `","` + b64("PERSON") + `"]`, "image[]=BG,image[]=PERSON,mask=MASK"},
+		{`"images":"` + b64("BG") + `"`, "image=BG,mask=MASK"},
+		{`"image":"` + b64("BG") + `","images":["` + b64("PERSON") + `","` + b64("HAT") + `"]`, "image[]=BG,image[]=PERSON,image[]=HAT,mask=MASK"},
+	}
+	for _, c := range cases {
+		eng, engine := newMPEngine(b64("RESULT"))
+		srv := newAPIHandler(t, engine, sdEditAPI())
+		reqBody := `{"service":"sd-api","path":"/v1/images/edits","run":{"prompt":"run",` + c.run + `,"mask":"` + b64("MASK") + `"},"wait":true}`
+		resp, err := http.Post(srv.URL+"/svc/sd-api/v1/jobs", "application/json", strings.NewReader(reqBody))
+		if err != nil {
+			t.Fatal(err)
+		}
+		b, _ := io.ReadAll(resp.Body)
+		resp.Body.Close()
+		if resp.StatusCode != http.StatusOK {
+			t.Errorf("%s: status=%d body=%s", c.run[:12], resp.StatusCode, b)
+			engine.Close()
+			continue
+		}
+		ct, body, _ := eng.get()
+		var order []string
+		for _, p := range readParts(t, ct, body) {
+			if p.file != "" {
+				order = append(order, p.name+"="+p.data)
+			}
+		}
+		if strings.Join(order, ",") != c.want {
+			t.Errorf("%s: engine file parts = %v, want %s", c.run[:12], order, c.want)
+		}
+		engine.Close()
+	}
+
+	// not a picture: refused before the engine
+	eng, engine := newMPEngine(b64("RESULT"))
+	defer engine.Close()
+	srv := newAPIHandler(t, engine, sdEditAPI())
+	resp, err := http.Post(srv.URL+"/svc/sd-api/v1/jobs", "application/json",
+		strings.NewReader(`{"service":"sd-api","path":"/v1/images/edits","run":{"prompt":"run","images":7},"wait":true}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusBadRequest {
+		t.Errorf("images:7 status=%d, want 400", resp.StatusCode)
+	}
+	if _, _, seen := eng.get(); seen {
+		t.Error("the engine must not be called for images:7")
+	}
+}

@@ -68,12 +68,17 @@ type ExtraArgSpec struct {
 
 // RunParam is one inference parameter, surfaced to the CLI as --<name>.
 type RunParam struct {
-	Name     string   `json:"name"`               // CLI flag name → --<name>
-	Type     string   `json:"type"`               // string | int | float | bool | file
+	Name     string   `json:"name"` // CLI flag name → --<name>
+	Type     string   `json:"type"` // string | int | float | bool | file
 	Required bool     `json:"required,omitempty"`
-	Default  any      `json:"default,omitempty"`  // omitted only when nil (0/false/"" are kept)
-	Options  []string `json:"options,omitempty"`  // enum choices (UI dropdown / CLI validation)
+	Default  any      `json:"default,omitempty"` // omitted only when nil (0/false/"" are kept)
+	Options  []string `json:"options,omitempty"` // enum choices (UI dropdown / CLI validation)
 	Desc     string   `json:"desc,omitempty"`
+	// MaxItems > 1 lets a file param take several files: the CLI flag repeats
+	// (--image a.png --image b.png) and the run value becomes an array in the
+	// given order when more than one is given (one stays a plain string).
+	// 0 or 1 = one file.
+	MaxItems int `json:"max_items,omitempty"`
 }
 
 // ResultSpec tells the CLI how to render the engine's response.
