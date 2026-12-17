@@ -34,6 +34,17 @@ func TestCheckPicture(t *testing.T) {
 		{`{"size":"1024x1024"}`, "sdxl", true},
 		{`{"size":"512x512"}`, "sdxl", false},
 		{`{"size":"1024x1024"}`, "somearch", true}, // unknown arch: the table only
+		{`{"size":"1024x1024"}`, "flux", true},
+		{`{"size":"1024x768"}`, "flux", true},  // landscape, same entry as 768x1024
+		{`{"size":"768x1024"}`, "flux", true},  // portrait
+		{`{"size":"1536x1024"}`, "flux", true}, // same entry as 1024x1536
+		{`{"size":"1536x1536"}`, "flux", true},
+		{`{"size":"512x512"}`, "flux", false},
+		{`{"size":"2048x2048"}`, "flux", false},
+		{`{"size":"768x1024"}`, "sd15", false},
+		{`{"size":"1024x768"}`, "sdxl", false},
+		{`{"size":"1024x768"}`, "", true},    // on the table
+		{`{"size":"1024x900"}`, "flux", false}, // off the table
 		{`{"width":0,"height":512}`, "", false},
 		{`{"width":512,"height":512}`, "sd15", true},
 		{`{"n":0}`, "", false},
@@ -72,6 +83,13 @@ func TestCheckPictureSteps(t *testing.T) {
 		{`{"prompt":"x<sd_cpp_extra_args>{\"steps\":30,\"seed\":1}</sd_cpp_extra_args>"}`, true},
 		{`{"prompt":"x<sd_cpp_extra_args>{\"steps\":500}</sd_cpp_extra_args>"}`, false},
 		{`{"prompt":"x<sd_cpp_extra_args>{\"sample_steps\":500}</sd_cpp_extra_args>"}`, false},
+		// sd.cpp's own place: sample_params.sample_steps (ST-01)
+		{`{"prompt":"x<sd_cpp_extra_args>{\"sample_params\":{\"sample_steps\":40}}</sd_cpp_extra_args>"}`, true},
+		{`{"prompt":"x<sd_cpp_extra_args>{\"sample_params\":{\"sample_steps\":41}}</sd_cpp_extra_args>"}`, false},
+		{`{"prompt":"x<sd_cpp_extra_args>{\"sample_params\":{\"sample_steps\":500,\"sample_method\":\"euler\"},\"seed\":1}</sd_cpp_extra_args>"}`, false},
+		{`{"prompt":"x<sd_cpp_extra_args>{\"sample_params\":{\"sample_steps\":0}}</sd_cpp_extra_args>"}`, false},
+		{`{"prompt":"x<sd_cpp_extra_args>{\"sample_params\":{\"sample_method\":\"euler\"}}</sd_cpp_extra_args>"}`, true},
+		{`{"sample_params":{"sample_steps":500}}`, false},
 		{`{"prompt":"a<sd_cpp_extra_args>{\"seed\":1}</sd_cpp_extra_args>b<sd_cpp_extra_args>{\"steps\":99}</sd_cpp_extra_args>"}`, false},
 		{`{"prompt":"x<sd_cpp_extra_args>steps=500</sd_cpp_extra_args>"}`, false}, // not JSON: cannot be checked
 		{`{"prompt":"x<sd_cpp_extra_args>{\"steps\":500}"}`, false},               // no closing tag
@@ -124,6 +142,56 @@ func TestCheckPictureMultipart(t *testing.T) {
 	mw.Close()
 	if err := checkPictureRequest(mw.FormDataContentType(), buf.Bytes(), "sd15"); !errors.Is(err, errPictureSteps) {
 		t.Errorf("multipart steps 41: %v, want errPictureSteps", err)
+	}
+}
+
+// TestCheckPictureInputs: at most maxInputPictures pictures to edit from, as a
+// JSON array or as repeated multipart image[] parts. The mask is not counted.
+func TestCheckPictureInputs(t *testing.T) {
+	arr := func(k int) string {
+		items := make([]string, k)
+		for i := range items {
+			items[i] = `"iVBORw0KGgo="`
+		}
+		return "[" + strings.Join(items, ",") + "]"
+	}
+	cases := []struct {
+		body string
+		ok   bool
+	}{
+		{`{"image":"iVBORw0KGgo="}`, true},
+		{`{"image":` + arr(2) + `,"mask":"iVBORw0KGgo="}`, true},
+		{`{"image":` + arr(maxInputPictures) + `,"mask":"iVBORw0KGgo="}`, true},
+		{`{"image":` + arr(maxInputPictures+1) + `}`, false},
+	}
+	for _, c := range cases {
+		err := checkPictureRequest("application/json", []byte(c.body), "flux")
+		if (err == nil) != c.ok {
+			t.Errorf("%.60s: err=%v, want ok=%v", c.body, err, c.ok)
+		}
+		if err != nil && !errors.Is(err, errPictureInputs) {
+			t.Errorf("%.60s: %v is not errPictureInputs", c.body, err)
+		}
+	}
+
+	form := func(k int) (string, []byte) {
+		var buf bytes.Buffer
+		mw := multipart.NewWriter(&buf)
+		mw.WriteField("prompt", "a cat")
+		for i := 0; i < k; i++ {
+			fw, _ := mw.CreateFormFile("image[]", "in.png")
+			fw.Write([]byte("PNG not really"))
+		}
+		fw, _ := mw.CreateFormFile("mask", "mask.png")
+		fw.Write([]byte("PNG not really"))
+		mw.Close()
+		return mw.FormDataContentType(), buf.Bytes()
+	}
+	if ct, body := form(maxInputPictures); checkPictureRequest(ct, body, "flux") != nil {
+		t.Errorf("multipart %d image[] + mask refused", maxInputPictures)
+	}
+	if ct, body := form(maxInputPictures + 1); !errors.Is(checkPictureRequest(ct, body, "flux"), errPictureInputs) {
+		t.Errorf("multipart %d image[] passed", maxInputPictures+1)
 	}
 }
 

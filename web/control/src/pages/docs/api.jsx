@@ -773,7 +773,7 @@ function ImageGenPage({ tryFetch, selectedNode }) {
       example={`curl -X POST http://broker:7860/node/{nodeId}/svc/sd-api/v1/images/generations \\
   -H "Content-Type: application/json" \\
   -d '{
-    "prompt":"sunset over mountains<sd_cpp_extra_args>{\\"steps\\":25,\\"cfg_scale\\":8,\\"seed\\":42}</sd_cpp_extra_args>",
+    "prompt":"sunset over mountains<sd_cpp_extra_args>{\\"sample_params\\":{\\"sample_steps\\":25,\\"guidance\\":{\\"txt_cfg\\":8}},\\"seed\\":42}</sd_cpp_extra_args>",
     "size":"1024x1024",
     "response_format":"b64_json"
   }'`}
@@ -820,12 +820,12 @@ function ImageGenPage({ tryFetch, selectedNode }) {
     </ApiCard>
 
     <ApiCard method="post" path="/node/{nodeId}/svc/sd-api/v1/images/edits" title="img2img / inpaint (Async)" badge="Async"
-      desc="Generate a modified image from an existing image. Also used for inpainting. Returns job_id, track progress via SSE/poll."
+      desc="Edit a picture, or draw a new one from several (a background and a person). Also used for inpainting. Returns job_id, track progress via SSE/poll."
       params={[
-        { name: "image", type: "file", required: true, desc: "Source image (multipart form-data)" },
+        { name: "image[]", type: "file", required: true, desc: "Source pictures (multipart form-data). Repeat once per picture, up to 8, in order; the prompt names them by order (first image, second image). One picture may go as image; images / images[] are taken the same" },
         { name: "prompt", type: "string", required: true, desc: "Modification description" },
-        { name: "strength", type: "float", default: "0.75", desc: "Modification strength (0.0~1.0)" },
-        { name: "mask", type: "file", default: "—", desc: "Inpaint mask (white=edit area)" },
+        { name: "mask", type: "file", default: "—", desc: "Inpaint mask over the first picture, same size (white = redraw, black = keep). With a mask the first picture is the base (sd image 0.3.0 or later)" },
+        { name: "strength", type: "float", default: "0.75", desc: "How much of the white mask area is redrawn (0.0~1.0). Only with mask; the engine reads it from <sd_cpp_extra_args>" },
       ]}
       response={`{ "job_id": "b2c3d4e5f6a1", "status": "queued", "position": 0 }`}
     />

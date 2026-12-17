@@ -109,13 +109,111 @@ func TestExtraArgsValidate(t *testing.T) {
 		t.Errorf("valid spec rejected: %v", err)
 	}
 	bad := []*ExtraArgSpec{
-		{Inject: "query", Tag: "t", Fields: []string{"a"}},   // unsupported inject
-		{Inject: "prompt", Tag: "", Fields: []string{"a"}},   // missing tag
-		{Inject: "prompt", Tag: "t", Fields: nil},            // empty fields
+		{Inject: "query", Tag: "t", Fields: []string{"a"}}, // unsupported inject
+		{Inject: "prompt", Tag: "", Fields: []string{"a"}}, // missing tag
+		{Inject: "prompt", Tag: "t", Fields: nil},          // empty fields
 	}
 	for i, e := range bad {
 		if err := e.Validate(); err == nil {
 			t.Errorf("bad[%d] expected validation error", i)
 		}
+	}
+}
+
+// sdExtraPaths is the sd manifest with paths: steps · sampler · cfg go where
+// sd.cpp reads them (sample_params), seed · negative_prompt · strength stay on top.
+func sdExtraPaths() *ExtraArgSpec {
+	e := sdExtra()
+	e.Fields = append(e.Fields, "strength")
+	e.Paths = map[string]string{
+		"steps":         "sample_params.sample_steps",
+		"sample_method": "sample_params.sample_method",
+		"cfg_scale":     "sample_params.guidance.txt_cfg",
+	}
+	return e
+}
+
+// TestExtraArgsApply_Paths: paths 가 있으면 태그 JSON 안 여러 단계 자리에 넣고,
+// paths 에 없는 필드는 맨 위에 자기 이름으로 둔다.
+func TestExtraArgsApply_Paths(t *testing.T) {
+	body := map[string]any{
+		"prompt":          "a fox",
+		"steps":           float64(30),
+		"cfg_scale":       float64(3.5),
+		"sample_method":   "euler",
+		"seed":            float64(7),
+		"negative_prompt": "blurry",
+		"strength":        float64(0.8),
+		"size":            "1024x1024",
+	}
+	sdExtraPaths().Apply(body)
+
+	prompt := body["prompt"].(string)
+	inner := strings.TrimSuffix(strings.TrimPrefix(prompt, "a fox<sd_cpp_extra_args>"), "</sd_cpp_extra_args>")
+	var tag map[string]any
+	if err := json.Unmarshal([]byte(inner), &tag); err != nil {
+		t.Fatalf("tag not JSON: %q", prompt)
+	}
+	want := `{"negative_prompt":"blurry","sample_params":{"guidance":{"txt_cfg":3.5},"sample_method":"euler","sample_steps":30},"seed":7,"strength":0.8}`
+	if inner != want {
+		t.Errorf("tag JSON\n got %s\nwant %s", inner, want)
+	}
+	for _, k := range []string{"steps", "cfg_scale", "sample_method", "seed", "negative_prompt", "strength"} {
+		if _, present := body[k]; present {
+			t.Errorf("%q should have left the top level", k)
+		}
+	}
+	if body["size"] != "1024x1024" {
+		t.Errorf("size should stay top-level: %v", body)
+	}
+}
+
+// TestExtraArgsApply_PathsPartial: 일부 필드만 오면 그 자리만 만든다.
+func TestExtraArgsApply_PathsPartial(t *testing.T) {
+	body := map[string]any{"prompt": "a fox", "seed": float64(-1)}
+	sdExtraPaths().Apply(body)
+	if body["prompt"] != `a fox<sd_cpp_extra_args>{"seed":-1}</sd_cpp_extra_args>` {
+		t.Errorf("prompt = %q", body["prompt"])
+	}
+}
+
+// TestExtraArgsValidate_Paths: paths 는 fields 에 있는 이름만, 빈 단계 없이,
+// 서로 겹치지 않게.
+func TestExtraArgsValidate_Paths(t *testing.T) {
+	if err := sdExtraPaths().Validate(); err != nil {
+		t.Errorf("valid paths rejected: %v", err)
+	}
+	bad := []map[string]string{
+		{"nope": "sample_params.x"},              // not one of fields
+		{"steps": "sample_params..sample_steps"}, // empty segment
+		{"steps": ".sample_steps"},               // empty segment
+		{"steps": "seed"},                        // same place as seed
+		{"steps": "seed.x"},                      // inside seed's value
+		{"steps": "a.b", "cfg_scale": "a"},       // cfg_scale's value holds steps
+		{"steps": "a.b", "cfg_scale": "a.b"},     // same place
+	}
+	for i, p := range bad {
+		e := sdExtra()
+		e.Paths = p
+		if err := e.Validate(); err == nil {
+			t.Errorf("bad[%d] %v expected validation error", i, p)
+		}
+	}
+}
+
+// TestExtraArgsPaths_JSON: 설명서 JSON 에서 paths 를 읽는다.
+func TestExtraArgsPaths_JSON(t *testing.T) {
+	var e ExtraArgSpec
+	src := `{"inject":"prompt","tag":"sd_cpp_extra_args","fields":["steps","seed"],"paths":{"steps":"sample_params.sample_steps"}}`
+	if err := json.Unmarshal([]byte(src), &e); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	body := map[string]any{"prompt": "p", "steps": float64(4), "seed": float64(1)}
+	e.Apply(body)
+	if body["prompt"] != `p<sd_cpp_extra_args>{"sample_params":{"sample_steps":4},"seed":1}</sd_cpp_extra_args>` {
+		t.Errorf("prompt = %q", body["prompt"])
 	}
 }
